@@ -48,10 +48,10 @@ async fn save_validation(app: tauri::AppHandle, state: tauri::State<'_, Backend>
     for id in [&job_id, &operation] {
         if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("ACR 对照任务编号无效".into()); }
     }
-    let extension = match kind.as_str() { "package" => "zip", "report" => "json", _ => return Err("对照文件类型无效".into()) };
+    let extension = match kind.as_str() { "package" => "zip", "report" => "json", "png" => "png", _ => return Err("对照文件类型无效".into()) };
     let connection = state.connection.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
-        let chosen = app.dialog().file().add_filter("ACR 对照文件", &[extension]).set_file_name(if extension=="zip" {"ACR对照验证.zip"} else {"ACR对照报告.json"}).blocking_save_file();
+        let chosen = app.dialog().file().add_filter(if extension=="png" {"PNG 成片"} else {"ACR 对照文件"}, &[extension]).set_file_name(if extension=="zip" {"ACR对照验证.zip"} else if extension=="png" {"后期成片.png"} else {"ACR对照报告.json"}).blocking_save_file();
         let Some(path) = chosen else { return Ok(false); };
         let mut path = path.into_path().map_err(|_| "无法读取保存位置")?;
         if path.extension().is_none() { path.set_extension(extension); }

@@ -22,6 +22,30 @@ _active = None
 TIMEOUT = 240
 
 
+def prepare_png(path, result):
+    """Tag Photoshop's 16-bit sRGB samples without re-encoding or reducing precision."""
+    import struct, zlib
+    from PIL import Image
+    from .raw_decoder import SRGB_ICC
+    data=path.read_bytes()
+    if data[:8]!=b'\x89PNG\r\n\x1a\n' or data[24:26]!=bytes([16,2]):
+        raise ValueError('Photoshop 未生成16位 RGB PNG，成片未发布。')
+    with Image.open(path) as image:
+        if list(image.size)!=[result['width'],result['height']]:raise ValueError('PNG 尺寸不符。')
+        image.verify()
+    if result.get('document_profile')!='sRGB IEC61966-2.1':raise ValueError('Photoshop 输出色域不是 sRGB。')
+    payload=b'sRGB\0\0'+zlib.compress(SRGB_ICC)
+    chunk=struct.pack('>I',len(payload))+b'iCCP'+payload+struct.pack('>I',zlib.crc32(b'iCCP'+payload)&0xffffffff)
+    output=bytearray(data[:8]);offset=8
+    while offset<len(data):
+        length=struct.unpack('>I',data[offset:offset+4])[0];end=offset+12+length
+        kind=data[offset+4:offset+8]
+        if kind not in (b'iCCP',b'sRGB'):output.extend(data[offset:end])
+        if kind==b'IHDR':output.extend(chunk)
+        offset=end
+    temporary=path.with_suffix('.tagged.png');temporary.write_bytes(output);os.replace(temporary,path)
+
+
 def catalog():
     if os.name != 'nt':
         return {'available': False, 'message': 'Photoshop 联动需要 Windows 桌面版 Photoshop 和 Camera Raw。'}
@@ -94,6 +118,9 @@ def script(root):
               'output': str(root / 'adobe' / 'rendered.tif'),
               'result': str(root / 'adobe' / 'result.json'),
               'metadata': str(root / 'adobe' / 'applied.xmp')}
+    task=state(root) or {}
+    if task.get('output')=='png':
+        config.update(output=str(root/'adobe'/'rendered.png'),format='png')
     return 'var RAW_STUDIO = ' + json.dumps(config, ensure_ascii=True) + ';\n' + JSX
 
 
@@ -131,9 +158,13 @@ JSX = r'''
         doc.convertProfile('sRGB IEC61966-2.1', Intent.RELATIVECOLORIMETRIC, true, false);
         doc.bitsPerChannel = BitsPerChannelType.SIXTEEN;
         doc.flatten();
-        var options = new TiffSaveOptions();
-        options.embedColorProfile = true; options.layers = false;
-        options.imageCompression = TIFFEncoding.TIFFLZW;
+        var options;
+        if (RAW_STUDIO.format === 'png') {
+            options = new PNGSaveOptions(); options.interlaced = false; options.compression = 6;
+        } else {
+            options = new TiffSaveOptions(); options.embedColorProfile = true; options.layers = false;
+            options.imageCompression = TIFFEncoding.TIFFLZW;
+        }
         doc.saveAs(new File(RAW_STUDIO.output), options, true, Extension.LOWERCASE);
         var plugin = /Camera Raw[^\r\n]*/i.exec(app.systemInformation);
         result = {ok:true, photoshop_version:app.version, width:width, height:height, document_profile:doc.colorProfileName, input_depth:inputDepth, camera_raw_plugin:plugin ? plugin[0] : ''};
@@ -278,7 +309,7 @@ def verify(root, result):
             'verified_mask_nodes': len(expected_masks)}
 
 
-def start(job_id, record):
+def start(job_id, record, output='preview'):
     global _active
     with _lock:
         if _active:
@@ -286,7 +317,7 @@ def start(job_id, record):
         conf = catalog()
         if not conf['available']: raise ValueError(conf['message'])
         root = JOBS_DIR / job_id / 'validation' / record['id']
-        initial = {'status': 'running', 'bridge_version': 1, 'stage': '正在启动 Photoshop 并读取当前方案…',
+        initial = {'status': 'running', 'output':output, 'bridge_version': 1, 'stage': '正在启动 Photoshop 并读取当前方案…',
                    'snapshot_id': record['id'], 'started_at': datetime.now(timezone.utc).isoformat()}
         _write(root / 'photoshop.json', initial)
         _active = (job_id, record['id'])
@@ -302,6 +333,14 @@ def _run(job_id, root, initial):
         sidecar(root / 'ACR-check.xmp', adobe / 'ACR-check.xmp')
         result = invoke(root)
         metadata = verify(root, result)
+        if initial.get('output')=='png':
+            png=adobe/'rendered.png'
+            prepare_png(png,result)
+            os.replace(png,root/'output.png')
+            _write(root/'photoshop.json',{**initial,'status':'complete','stage':'PNG 成片已生成',
+                    'result':{**result,**metadata,'bit_depth':16,'color_space':'sRGB'},
+                    'finished_at':datetime.now(timezone.utc).isoformat()})
+            return
         _write(root / 'photoshop.json', {**initial, 'stage': '正在读取 ACR 成片并计算差异…'})
         report = acr_validation.compare(root, (adobe / 'rendered.tif').read_bytes(),
                                         acr_version=metadata['acr_version'], camera_profile=metadata['camera_profile'],

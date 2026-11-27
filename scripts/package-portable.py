@@ -4,14 +4,25 @@ import subprocess
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-target = root / 'release' / 'AI RAW Studio 0.9.0'
+target = root / 'release' / 'AI RAW Studio 0.9.5'
 target.mkdir(parents=True, exist_ok=True)
 shutil.copy2(root / 'src-tauri/target/release/ai-raw-studio.exe', target / 'AI RAW Studio.exe')
 shutil.copytree(root / 'dist/raw-studio-server', target / 'server', dirs_exist_ok=True)
-(target / '使用说明.txt').write_text('''AI RAW Studio 0.9.0 — Windows x64 便携版
+(target / '使用说明.txt').write_text('''AI RAW Studio 0.9.5 — Windows x64 便携版
 
 完整解压后运行 AI RAW Studio.exe，请保留旁边的 server 文件夹。
 无需安装 Python、Node.js 或 Rust。需要 Windows WebView2 运行时。
+
+0.9.5 界面更新：在“后期调色”和“胶片模拟”中，点击对比图右下角可放大看图。
+放大后可切换原片、分屏或效果。按 Esc 回到原工作区。
+胶片页将胶片、相纸、曝光和输出放在预览旁边，窄窗口会将参数排在预览下方。
+新增：后期完成后可选择导出 XMP 或直接“导出 PNG 成片”。PNG 自动调用本机 Photoshop／Camera Raw，输出原尺寸16位sRGB图片并弹出保存窗口。
+需要安装可用的 Photoshop 和 Camera Raw。先应用曲线和局部调整草稿；成片生成后可再次保存，重开照片可恢复。
+新增：胶片页始终显示预览区，默认自动生成胶片效果；调整胶片或参数后自动更新。
+连续调整会合并，计算期间保留旧效果；可关闭“自动更新预览”改为手动生成。
+取消会暂停自动更新；计算失败后可手动重试。自动预览只生成缩图，完整成片请点击 TIFF/JPEG。
+新增：预览分割线现在可以直接拖动，左侧显示原片、右侧显示当前效果；双击回到 50/50，
+悬停显示原片占比，聚焦分割线后可用方向键微调（Shift 加速，Home/End 到两端）。
 
 新增：在“高精度预览与 ACR 对照”点击“生成 ACR 实际预览”。
 软件自动调用本机 Photoshop／Camera Raw 渲染副本并读取成片，直接显示对照、差异图和报告。
@@ -75,7 +86,7 @@ for environment in [root/'.venv/Lib/site-packages', root/'.tools/film-runtime/Li
 # Include the exact application sources, including pending authorized changes.
 # Personal NEFs/XMPs, credentials, caches, binaries and model weights are ignored.
 source_files=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard'],cwd=root).decode('utf-8').split('\0')
-source_zip=target/'AI-RAW-Studio-0.9.0-source.zip'
+source_zip=target/'AI-RAW-Studio-0.9.5-source.zip'
 with zipfile.ZipFile(source_zip,'w',zipfile.ZIP_DEFLATED) as source:
     for name in sorted(set(source_files)):
         if not name:continue
@@ -83,16 +94,16 @@ with zipfile.ZipFile(source_zip,'w',zipfile.ZIP_DEFLATED) as source:
         if path.suffix.lower()=='.nef' or (path.suffix.lower()=='.xmp' and 'tests' not in path.parts):continue
         if path.is_file() and not any(part in {'.env','.git','.tools','.venv','node_modules','work','release','target','dist'} for part in Path(name).parts):
             source.write(path,name)
-(target/'胶片模拟说明.txt').write_text('''胶片模拟 — AI RAW Studio 0.9.0
+(target/'胶片模拟说明.txt').write_text('''胶片模拟 — AI RAW Studio 0.9.5
 
-导入 NEF 后，在效果对比下方找到“胶片模拟”。无需配置 AI Key。
+导入 NEF 后，在左侧边栏选择“胶片模拟”，进入独立工作区。无需配置 AI Key。
 内置20款胶片和8款相纸／印片。反转片直接扫描，不应用相纸或冲印曝光。
-默认启用自动曝光；可按需关闭。选择胶片和相纸，点击“生成胶片预览”。拖动分割线对比处理前后。
-调整胶片曝光、冲印曝光、颗粒、高光晕染后，需重新生成。
+默认启用自动曝光和自动更新预览，可按需关闭。选择胶片和相纸后，拖动预览分割线对比处理前后。
+调整胶片曝光、冲印曝光、颗粒或高光晕染后，缩图会自动更新。关闭自动更新时，请点击“生成胶片预览”。
 “渲染 16 位 TIFF”或“渲染 JPEG”从全尺寸 NEF 处理；完成后点击“保存成片”。
 本机5600×3728样图：预览约7秒（缓存热启动），全尺寸TIFF约2分钟。
 全尺寸计算占用较多内存，请逐张渲染；可以取消。首次启动会编译计算内核。
-使用拍摄白平衡。上方 Camera Raw 的调色不叠加到胶片成片；胶片效果不写进 XMP。
+使用拍摄白平衡。Camera Raw 的调色不叠加到胶片成片；胶片效果不写进 XMP。
 可沿用已启用选区的局部曝光；需先保存局部参数和画笔修正。其他局部滑块不沿用。
 胶片曝光会改变负片密度；引擎会平衡冲印曝光。需要直接改变成片明暗时，也请调节冲印曝光。
 缩图预览与全尺寸的颗粒和光晕可能不同；请检查最终成片。
@@ -102,7 +113,7 @@ Film modeling powered by spektrafilm, by Andrea Volpato.
 https://github.com/andreavolpato/spektrafilm
 程序源码 GPLv3；胶片配置 CC BY-SA 4.0。原始许可证和对应源码随包提供。
 ''',encoding='utf-8-sig')
-archive = root / 'release/AI-RAW-Studio-0.9.0-win-x64.zip'
+archive = root / 'release/AI-RAW-Studio-0.9.5-win-x64.zip'
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=5) as bundle:
     for file in sorted(target.rglob('*')):
         if file.is_file():

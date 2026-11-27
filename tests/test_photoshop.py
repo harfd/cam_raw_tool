@@ -132,3 +132,45 @@ def test_readback_rejects_missing_masks_changed_local_values_and_brush_positions
     photoshop.invoke(root);applied=ET.parse(adobe/'applied.xmp')
     group=applied.find(f'.//{{{CRS}}}MaskGroupBasedCorrections');group.clear();applied.write(adobe/'applied.xmp')
     with pytest.raises(ValueError,match='蒙版'):photoshop.verify(root,result)
+
+
+def test_full_size_png_publish_and_separate_from_preview_cache(setup,monkeypatch):
+    import cv2
+    from PIL import Image
+    job,directory,queued=setup
+    previous=photoshop.invoke
+    def png_invoke(root):
+        result=previous(root)
+        result['document_profile']='sRGB IEC61966-2.1'
+        pixels=np.full((400,640,3),12345,np.uint16)
+        cv2.imwrite(str(root/'adobe/rendered.png'),pixels)
+        return result
+    monkeypatch.setattr(photoshop,'invoke',png_invoke)
+    with TestClient(main.app,headers={'Authorization':'Bearer test-session-token'}) as client:
+        prefix='/api/jobs/'+job['id']
+        snapshot=client.post(prefix+'/png',json={}).json()
+        url=prefix+'/validation/'+snapshot['id']+'/png'
+        assert client.get(url).status_code==404
+        assert client.delete(prefix).status_code==409
+        queued[-1][0](*queued[-1][1:])
+        state=client.get(prefix+'/png').json()
+        assert state['photoshop']['status']=='complete'
+        content=client.get(url).content
+        assert content[24:26]==bytes([16,2])
+        decoded=cv2.imdecode(np.frombuffer(content,np.uint8),cv2.IMREAD_UNCHANGED)
+        assert decoded.dtype==np.uint16 and np.all(decoded==12345)
+        import io
+        assert Image.open(io.BytesIO(content)).info['icc_profile']
+        assert client.get(prefix+'/validation').json() is None
+        # PNG exports must not be reused as completed ACR comparisons.
+        other=client.post(prefix+'/validation/render',json={}).json()
+        assert other['id']!=snapshot['id']
+
+
+def test_png_precision_and_color_guard(tmp_path):
+    import cv2
+    file=tmp_path/'rendered.png'
+    cv2.imwrite(str(file),np.zeros((4,4,3),np.uint8))
+    with pytest.raises(ValueError,match='16位'):photoshop.prepare_png(file,{'width':4,'height':4})
+    cv2.imwrite(str(file),np.zeros((4,4,3),np.uint16))
+    with pytest.raises(ValueError,match='色域'):photoshop.prepare_png(file,{'width':4,'height':4,'document_profile':'wrong'})

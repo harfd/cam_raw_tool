@@ -18,7 +18,7 @@ try:
         for _ in range(30):
             try:
                 health=client.get('/api/health')
-                assert health.status_code == 200 and health.json()['version']=='0.9.0'
+                assert health.status_code == 200 and health.json()['version']=='0.9.5'
                 break
             except httpx.ConnectError:
                 time.sleep(.2)
@@ -76,6 +76,22 @@ try:
         (root / 'work' / 'ACR_validation.xmp').write_bytes(exported.content)
         bridge=client.get('/api/photoshop');bridge.raise_for_status()
         real_photoshop='not requested'
+        if os.getenv('RAW_STUDIO_SMOKE_PNG')=='1':
+            actual=client.post(f'/api/jobs/{job_id}/png',json=body)
+            actual.raise_for_status();actual=actual.json()
+            for _ in range(250):
+                actual=client.get(f"/api/jobs/{job_id}/validation/{actual['id']}").json()
+                if actual['photoshop']['status']!='running':break
+                time.sleep(1)
+            assert actual['photoshop']['status']=='complete',actual
+            assert actual['photoshop']['result']['verified_mask_nodes']>0
+            png=client.get(f"/api/jobs/{job_id}/validation/{actual['id']}/png")
+            png.raise_for_status();assert png.content[24:26]==bytes([16,2])
+            import io
+            from PIL import Image
+            assert Image.open(io.BytesIO(png.content)).info['icc_profile']
+            (root/'work/packaged-png-result.json').write_text(json.dumps(actual,ensure_ascii=False,indent=2),encoding='utf-8')
+            print('Real full-size PNG export passed',len(png.content))
         if os.getenv('RAW_STUDIO_SMOKE_PHOTOSHOP')=='1':
             assert bridge.json()['available'],bridge.json()
             rendering=client.post(f'/api/jobs/{job_id}/validation/render',json=body)

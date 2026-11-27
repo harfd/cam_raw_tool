@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowDownToLine, ArrowLeftRight, Check, ChevronRight, ImagePlus, LoaderCircle, Settings2, Sparkles, Trash2, X, Layers3, SlidersHorizontal, FolderOpen } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeftRight, Check, ImagePlus, LoaderCircle, Settings2, Sparkles, Trash2, X, Images, SlidersHorizontal, FolderOpen, Film, Camera } from 'lucide-react';
 import { download, json, post, request } from './api';
 import './style.css';
 import { LocalEditor, type Region } from './LocalEditor';
@@ -9,8 +9,12 @@ import { RefinementEditor } from './RefinementEditor';
 import { QualityEditor } from './QualityEditor';
 import { usePreviewUrl } from './usePreviewUrl';
 import { AcrValidation } from './AcrValidation';
-import { FilmEditor } from './FilmEditor';
+import { PngExport } from './PngExport';
+import { FilmWorkspace } from './FilmWorkspace';
+import { CompareView } from './CompareView';
 import appIcon from '../src-tauri/icons/source.svg';
+import { StudioDialog } from './StudioDialog';
+import './studio.css';
 
 type Style = 'natural' | 'cinematic' | 'film';
 type Job = { id: string; filename: string; status: string; created_at: string; error?: string; edit_state?: any; refinement_history?: any[]; quality_report?: any; quality_error?: string; metadata?: Record<string, string | number>; metrics?: any; regions?:Region[]; decision?: any; ai_model?: string; warnings?: string[]; template: { version: string; process_version: string; kind: string } };
@@ -23,6 +27,7 @@ const statusNames: Record<string, string> = { queued: '等待解码', decoding: 
 
 function App() {
   const [jobs, setJobs] = useState<Job[]>([]), [job, setJob] = useState<Job | null>(null);
+  const [view, setView] = useState<'develop' | 'film'>('develop');
   const [settings, setSettings] = useState<any>(null), [showSettings, setShowSettings] = useState(false);
   const [style, setStyle] = useState<Style>('natural'), [strength, setStrength] = useState(.7), [mode, setMode] = useState('photo');
   const [params, setParams] = useState<Record<string, number>>({}), [overrides, setOverrides] = useState<Record<string, number>>({});
@@ -133,54 +138,100 @@ function App() {
     try { await json(`/jobs/${target.id}`, { method: 'DELETE' }); const list = await loadJobs(); if (job?.id === target.id) { if (list[0]) select(list[0]); else { setJob(null); selectedRef.current = null; } } }
     catch (e: any) { setError(e.message); }
   }
-  return <div className="app" onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={e => { e.preventDefault(); setDragging(false); const files = [...e.dataTransfer.files]; setRaw(files.find(f => /\.nef$/i.test(f.name)) || null); setXmp(files.find(f => /\.xmp$/i.test(f.name)) || null); setImportOpen(true); }}>
+  function jumpTo(id: string) {
+    const target = document.getElementById(id);
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    const inspector = target.closest<HTMLElement>('.inspector');
+    if (inspector && getComputedStyle(inspector).position === 'sticky') {
+      // Scroll the control panel independently so the photo stays in view.
+      document.getElementById('studio-preview')?.scrollIntoView({ block: 'start' });
+      inspector.scrollTop += target.getBoundingClientRect().top - inspector.getBoundingClientRect().top - 16;
+    } else {
+      target.scrollIntoView({ block: 'start' });
+    }
+  }
+  const closeImport = () => { setImportOpen(false); setDragging(false); };
+  const modeTitle = view === 'film' ? '胶片模拟' : '后期调色';
+  return <div className="app" onDragOver={e => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    if (!showSettings) setDragging(true);
+  }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={e => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault(); setDragging(false);
+    if (showSettings) return;
+    const files = [...e.dataTransfer.files];
+    setRaw(files.find(f => /\.nef$/i.test(f.name)) || null);
+    setXmp(files.find(f => /\.xmp$/i.test(f.name)) || null);
+    setImportOpen(true);
+  }}>
     <aside className="sidebar">
-      <div className="brand"><img src={appIcon} width={30} height={30} alt=""/><div>RAW STUDIO<small>AI 摄影后期助手</small></div></div>
+      <div className="brand"><img src={appIcon} width={34} height={34} alt=""/><div>RAW Studio<small>摄影工作室</small></div></div>
       <button className="import-button" onClick={() => setImportOpen(true)}><ImagePlus size={18}/> 导入 NEF 照片</button>
-      <div className="section-label">工作区 <span>{jobs.length.toString().padStart(2, '0')}</span></div>
+      <div className="sidebar-nav" role="group" aria-label="工作模式">
+        <button className={view === 'develop' ? 'active' : ''} aria-current={view === 'develop' ? 'page' : undefined} onClick={() => setView('develop')}><SlidersHorizontal size={16}/>后期调色</button>
+        <button className={view === 'film' ? 'active' : ''} aria-current={view === 'film' ? 'page' : undefined} onClick={() => setView('film')}><Film size={16}/>胶片模拟</button>
+      </div>
+      <div className="section-label library-heading">照片库 <span>{jobs.length}</span></div>
       <div className="job-list">{jobs.map(item => <div className={'job-row ' + (job?.id === item.id ? 'active' : '')} key={item.id}>
-        <button className="job-select" onClick={() => select(item)}><Layers3 size={17}/><span>{item.filename}<small>{statusNames[item.status]}</small></span></button>
+        <button className="job-select" title={item.filename} aria-pressed={job?.id === item.id} onClick={() => select(item)}><Images size={16}/><span>{item.filename}<small>{statusNames[item.status]}</small></span></button>
         <button className="icon-button delete" aria-label={'删除 ' + item.filename} disabled={['queued', 'decoding', 'analyzing','refining','correcting'].includes(item.status)} onClick={() => removeJob(item)}><Trash2 size={13}/></button>
-      </div>)}{!jobs.length && <div className="empty-history">从一张原片开始，<br/>让每次调色都有依据。</div>}</div>
-      <div className="sidebar-bottom"><span className="local-dot"/> 本地处理 · NEF 原片留在本机</div>
-      <button className="settings-button" onClick={() => setShowSettings(true)}><Settings2 size={17}/> 模型与 API 设置 <span className={'connection ' + (settings?.has_key ? 'connected' : '')}/></button>
+      </div>)}{!jobs.length && <div className="empty-history">尚未导入照片</div>}</div>
+      <div className="sidebar-bottom"><span className="local-dot"/> NEF 原片保存在本机</div>
+      <button className="settings-button" aria-label="模型与 API 设置" title="模型与 API 设置" onClick={() => setShowSettings(true)}><Settings2 size={17}/><span>模型与 API 设置</span><span className={'connection ' + (settings?.has_key ? 'connected' : '')}/></button>
     </aside>
     <main>
-      <header><div><span className="eyebrow">YOUR FRAME. YOUR VISION.</span><h1>{job ? job.filename : '发现原片的另一种可能'}</h1></div><div className="header-meta">{job?.metadata?.camera || 'AI RAW STUDIO'}<span>CAMERA RAW 17.3</span></div></header>
-      <div className="workflow"><span className={job ? 'done' : ''}>01 <b>导入原片</b></span><ChevronRight size={13}/><span className={isReady ? 'done' : ''}>02 <b>理解画面</b></span><ChevronRight size={13}/><span className={processed ? 'done' : ''}>03 <b>塑造风格</b></span><ChevronRight size={13}/><span>04 <b>导出预设</b></span></div>
-      {(error || job?.error) && <div className="alert" role="alert">{error || job?.error}<button className="icon-button" onClick={() => { setError(''); if (job) setJob({ ...job, error: undefined }); }}><X size={15}/></button></div>}
+      <header className="studio-bar">
+        <div className="studio-title">{job && <span>{modeTitle}</span>}<h1 title={job?.filename}>{job?.filename || modeTitle}</h1></div>
+        {view === 'develop' && job && <nav className="quick-tools" aria-label="调色工作区导航">
+          <button onClick={() => jumpTo('studio-preview')}><ArrowLeftRight size={15}/>预览</button>
+          <button onClick={() => jumpTo('studio-analysis')}><Sparkles size={15}/>AI 解读</button>
+          <button onClick={() => jumpTo('studio-adjust')}><SlidersHorizontal size={15}/>参数</button>
+          <button className="jump-export" onClick={() => jumpTo('studio-export')}><ArrowDownToLine size={15}/>导出</button>
+        </nav>}
+        {view === 'film' && <span className="engine-label"><Film size={15}/>spektrafilm</span>}
+      </header>
+      {!importOpen && !dragging && (error || job?.error) && <div className="alert" role="alert">{error || job?.error}<button className="icon-button" aria-label="关闭错误提示" onClick={() => { setError(''); if (job) setJob({ ...job, error: undefined }); }}><X size={15}/></button></div>}
       {notice && <div className="notice" role="status"><Check size={15}/>{notice}</div>}
-      {!job ? <div className="welcome"><div className="welcome-aperture"><img src={appIcon} width={76} height={76} alt=""/></div><span className="eyebrow">FROM RAW TO REFINEMENT</span><h2>好的后期，从理解照片开始。</h2><p>分析光影、色彩与画面主题，<br/>为你的原片生成专属 Camera Raw 预设。</p><button className="primary" onClick={() => setImportOpen(true)}><FolderOpen size={18}/>选择 NEF 原片</button><small>也可以拖入 NEF 和 XMP 文件</small><div className="welcome-features"><span>本地 RAW 解码</span><span>DeepSeek 视觉分析</span><span>可编辑 XMP 预设</span></div></div> : <div className="workspace">
+      {view === 'film' ? <FilmWorkspace job={job} busy={!!busy} onImport={() => setImportOpen(true)}/> : !job ? <section className="import-welcome">
+        <div className="welcome-copy"><FolderOpen size={28} strokeWidth={1.4}/><h2>导入第一张原片</h2>
+          <p>打开尼康 NEF，开始调色或试用胶片模拟。</p>
+          <button className="primary" onClick={() => setImportOpen(true)}><ImagePlus size={17}/>选择 NEF 原片</button>
+          <small>也可以拖入 NEF 和可选的 XMP 模板</small></div>
+        <div className="welcome-photo" aria-hidden="true"/>
+      </section> : <div className="workspace">
         <section className="canvas-column">
-          <div className="panel-heading"><h2><ArrowLeftRight size={16}/>效果对比</h2><span>{rendering ? '正在更新预览…' : '近似预览 · 以 Camera Raw 为准'}</span></div>
+          <div className="viewer-frame">
+          <div className="panel-heading"><h2 id="studio-preview" tabIndex={-1}><ArrowLeftRight size={16}/>效果对比</h2><span>{rendering ? '正在更新预览…' : '本地近似预览'}</span></div>
           <div className="preview-canvas">
-            {original ? <div className="compare"><img src={processed || original} alt="调整后近似预览"/><div className="before-layer" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}><img src={original} alt="原始解码预览"/></div><div className="split-line" style={{ left: split + '%' }}><span><ArrowLeftRight size={14}/></span></div><span className="image-tag before-tag">原片</span><span className="image-tag after-tag">{styles.find(s => s.id === style)?.name}</span><input aria-label="前后对比" className="compare-range" type="range" min="0" max="100" value={split} onChange={e => setSplit(+e.target.value)}/></div> : <div className="decode-state">{job.status === 'failed' ? <><ImagePlus size={30}/><p>照片未能解码，请重新导入。</p></> : <><LoaderCircle className="spin" size={30}/><p>正在解码 NEF 原片…</p></>}</div>}
+            {original ? <CompareView before={original} after={processed || original} beforeLabel="原片" afterLabel={styles.find(s => s.id === style)?.name || '效果图'} beforeAlt="原始解码预览" afterAlt="调整后近似预览" value={split} onChange={setSplit}/> : <div className="decode-state">{job.status === 'failed' ? <><ImagePlus size={30}/><p>照片未能解码，请重新导入。</p></> : <><LoaderCircle className="spin" size={30}/><p>正在解码 NEF 原片…</p></>}</div>}
           </div>
-          <div className="photo-meta">{job.metadata && <><span>{job.metadata.width} × {job.metadata.height}</span><span>ISO {job.metadata.iso || '—'}</span><span>ƒ/{job.metadata.aperture || '—'}</span><span>{job.metadata.shutter || '—'} s</span></>}<span className="status-text">{statusNames[job.status]}</span></div>
+          <div className="photo-meta">{job.metadata && <>{job.metadata.camera && <span><Camera size={13}/>{job.metadata.camera}</span>}<span>{job.metadata.width} × {job.metadata.height}</span><span>ISO {job.metadata.iso || '—'}</span><span>ƒ/{job.metadata.aperture || '—'}</span><span>{job.metadata.shutter || '—'} s</span></>}<span className="status-text">{statusNames[job.status]}</span></div>
+          </div>
           {isReady && <div className="technical"><div className="histogram"><div className="section-label">RGB 直方图 <span>解码预览</span></div><Histogram data={job.metrics.preview.histogram}/></div><div className="metric"><span>传感器近饱和采样</span><strong>{(job.metrics.sensor.saturated_fraction * 100).toFixed(2)}<small>%</small></strong></div><div className="metric"><span>预览暗部占比</span><strong>{(job.metrics.preview.shadow_fraction * 100).toFixed(1)}<small>%</small></strong></div></div>}
-          {isReady && <AcrValidation key={"acr-"+job.id} job={job} state={body} disabled={!!busy} preview={processed||original}/>}
-          {isReady && <FilmEditor key={"film-"+job.id} jobId={job.id} regions={job.regions} disabled={!!busy}/>}
-          {isReady&&<QualityEditor job={job} state={body} disabled={!!busy} pending={qualitySubmitting||job.status==='correcting'} autoCorrect={autoCorrect} onAutoCorrect={setAutoCorrect} onCheck={()=>checkQuality()} onCorrect={(protect:boolean)=>checkQuality(true,protect)} onUndo={undoAI}/>}
-          <section className="analysis-card"><div className="panel-heading"><h2><Sparkles size={16}/>画面解读</h2><span className="pill">{job.decision ? 'DeepSeek · 已分析' : '等待 AI 分析'}</span></div>{job.decision ? <><div className="analysis-grid">{[['主题', job.decision.scene], ['主体', job.decision.subject], ['光影', job.decision.lighting], ['情绪', job.decision.mood], ['构图', job.decision.composition]].map(([title, value]) => <div key={title}><small>{title}</small><p>{value}</p></div>)}</div><p className="rationale">{job.decision.rationale}</p>{!job.decision.editing_plan&&<p className="rationale">这是旧版分析记录，请点击“重新分析”生成完整参数计划和局部调整。</p>}<p className="crop">构图建议：{job.decision.crop_suggestion}（本版不执行裁切）</p></> : <p className="muted">本地曝光与色彩分析完成后，可调用 AI 理解主题、构图与光影，并推荐后期方向。</p>}
+          <section className="analysis-card"><div className="panel-heading"><h2 id="studio-analysis" tabIndex={-1}><Sparkles size={16}/>画面解读</h2><span className="pill">{job.decision ? 'DeepSeek · 已分析' : '等待 AI 分析'}</span></div>{job.decision ? <><div className="analysis-grid">{[['主题', job.decision.scene], ['主体', job.decision.subject], ['光影', job.decision.lighting], ['情绪', job.decision.mood], ['构图', job.decision.composition]].map(([title, value]) => <div key={title}><small>{title}</small><p>{value}</p></div>)}</div><p className="rationale">{job.decision.rationale}</p>{!job.decision.editing_plan&&<p className="rationale">这是旧版分析记录，请点击“重新分析”生成完整参数计划和局部调整。</p>}<p className="crop">构图建议：{job.decision.crop_suggestion}（本版不执行裁切）</p></> : <p className="muted">本地曝光与色彩分析完成后，可调用 AI 理解主题、构图与光影，并推荐后期方向。</p>}
             <textarea aria-label="风格意向" placeholder="描述你想要的感觉，例如：保留自然肤色，让整体更有电影感…" value={intent} onChange={e => setIntent(e.target.value)} maxLength={1200}/><div className="ai-footer"><small>向 AI 发送缩小预览图与技术指标</small><button className="secondary" disabled={!isReady || !!busy} onClick={analyze}>{job.status === 'analyzing' ? <LoaderCircle className="spin" size={15}/> : <Sparkles size={15}/>} {job.status === 'analyzing' ? '分析中…' : job.decision ? '重新分析' : 'AI 分析'}</button></div>
           </section>
           {isReady && <RefinementEditor key={"refinement-"+job.id} job={job} disabled={!!busy} pending={refineSubmitting||job.status==='refining'} onSubmit={refineCurrent} onUndo={undoAI}/>}
+          {isReady&&<QualityEditor job={job} state={body} disabled={!!busy} pending={qualitySubmitting||job.status==='correcting'} autoCorrect={autoCorrect} onAutoCorrect={setAutoCorrect} onCheck={()=>checkQuality()} onCorrect={(protect:boolean)=>checkQuality(true,protect)} onUndo={undoAI}/>}
+          {isReady && <AcrValidation key={"acr-"+job.id} job={job} state={body} disabled={!!busy} preview={processed||original}/>}
           {isReady && mode==='photo' && <LocalEditor key={"local-"+job.id} job={job} original={original} processed={processed} disabled={!!busy} onError={setError} onChange={(next:Job)=>{if(selectedRef.current===next.id){setJob(next);setJobs(list=>list.map(item=>item.id===next.id?next:item));}}}/>}
           {isReady && <details className="parameter-mapping"><summary>查看 AI 决策到 XMP 参数的映射</summary><table><thead><tr><th>参数</th><th>实际值</th><th>来源与依据</th></tr></thead><tbody>{[...new Map(mapping.map(item=>[item.parameter,item])).values()].map((item:any)=><tr key={item.parameter}><td>{item.parameter}</td><td>{JSON.stringify(item.value)}</td><td>{item.source}<small>{item.reason}</small></td></tr>)}</tbody></table></details>}
           {job.warnings && <details className="limitations"><summary>处理说明与预览限制</summary>{job.warnings.map(w => <p key={w}>{w}</p>)}<p>近似预览模拟基础明暗、HSL、校准、四通道点曲线、参数曲线、分离色调和颗粒；不复刻 Adobe 配置文件、校准渲染、质感算法或降噪。</p><p>NEF 副本及历史保存在本机，可通过工作区的删除按钮清除。</p></details>}
         </section>
-        <aside className="inspector"><fieldset className="inspector-controls" disabled={!isReady||!!busy}><div className="panel-heading"><h2><SlidersHorizontal size={16}/>后期方案</h2><span>01 / PRESET</span></div>
+        <aside className="inspector"><fieldset className="inspector-controls" disabled={!isReady||!!busy}><div className="panel-heading"><h2><SlidersHorizontal size={16}/>后期方案</h2></div>
           <label className="checkbox"><input type="checkbox" checked={useAI} onChange={e=>{setUseAI(e.target.checked);setOverrides({}); setWhiteBalance(null); setCurveOverrides({});}}/>使用 AI 全局计划</label><label className="checkbox"><input type="checkbox" checked={includeLocal} disabled={mode!=='photo'} onChange={e=>setIncludeLocal(e.target.checked)}/>应用局部调整（照片专属）</label>
-          <div className="style-list">{styles.map(s => <button key={s.id} className={'style-card ' + (style === s.id ? 'selected' : '')} disabled={!isReady} onClick={() => { setStyle(s.id); setOverrides({}); setWhiteBalance(null); setCurveOverrides({}); }}><span className={'style-swatch ' + s.id} style={{ backgroundColor: s.color }}/><span><b>{s.name}</b><small>{s.description}</small></span>{job.decision?.recommended_style === s.id && <em>推荐</em>}{style === s.id && <Check size={16}/>}</button>)}</div>
+          <div className="style-list">{styles.map(s => <button key={s.id} aria-pressed={style === s.id} className={'style-card ' + (style === s.id ? 'selected' : '')} disabled={!isReady} onClick={() => { setStyle(s.id); setOverrides({}); setWhiteBalance(null); setCurveOverrides({}); }}><span className={'style-swatch ' + s.id} style={{ backgroundColor: s.color }}/><span><b>{s.name}</b><small>{s.description}</small></span>{job.decision?.recommended_style === s.id && <em>推荐</em>}{style === s.id && <Check size={16}/>}</button>)}</div>
           <div className="control-heading"><label htmlFor="strength">风格强度</label><strong>{Math.round(strength * 100)}<small>%</small></strong></div><input id="strength" type="range" min="0" max="1" step=".05" disabled={!isReady} value={strength} onChange={e => { setStrength(+e.target.value); }}/><div className="range-captions"><span>轻微</span><span>鲜明</span></div>
-          <div className="divider"/><div className="control-heading"><label>Camera Raw 参数</label><button className="text-button" disabled={!isReady} onClick={() => {setOverrides({}); setWhiteBalance(null);setCurveOverrides({});}}>全部恢复方案</button></div>
+          <div className="divider"/><div className="control-heading"><h2 id="studio-adjust" tabIndex={-1}>Camera Raw 参数</h2><button className="text-button" disabled={!isReady} onClick={() => {setOverrides({}); setWhiteBalance(null);setCurveOverrides({});}}>全部恢复方案</button></div>
           <CameraRawPanels whiteBalance={whiteBalance} whiteBalanceResult={whiteBalanceResult} onWhiteBalance={value=>{setWhiteBalance(value);setOverrides(previous=>Object.fromEntries(Object.entries(previous).filter(([key])=>!['Temperature','Tint'].includes(key))));}} params={params} overrides={overrides} curves={curves} curveOverrides={curveOverrides} disabled={!isReady||!!busy} mode={mode} onOverride={(key,value)=>setOverrides(previous=>({...previous,[key]:value}))} onReset={keys=>setOverrides(previous=>Object.fromEntries(Object.entries(previous).filter(([key])=>!keys.includes(key))))} onCurve={(channel,points)=>setCurveOverrides(previous=>{const next={...previous};if(points)next[channel]=points;else delete next[channel];return next;})}/>
-          <div className="divider"/><div className="control-heading"><label>导出模式</label><span className="tiny">.XMP</span></div><div className="export-modes"><button className={mode === 'photo' ? 'chosen' : ''} onClick={() => { setMode('photo'); setOverrides({}); setWhiteBalance(null); setCurveOverrides({}); }}><b>照片专属</b><small>含基础曝光纠正</small></button><button className={mode === 'style' ? 'chosen' : ''} onClick={() => { setMode('style'); setOverrides({}); setWhiteBalance(null); setCurveOverrides({}); }}><b>通用风格</b><small>适用于其他照片</small></button></div><label className="field-label" htmlFor="preset-name">预设名称</label><input id="preset-name" type="text" maxLength={100} value={name} onChange={e => setName(e.target.value)}/><button className="primary export" disabled={!isReady || exporting || !name.trim()} onClick={exportPreset}>{exporting ? <LoaderCircle className="spin" size={17}/> : <ArrowDownToLine size={17}/>}导出 XMP 预设</button><p className="export-note">在 Camera Raw「预设 → 导入预设」中加载。<br/>模板：ACR {job.template.version} / PV {job.template.process_version}</p>{notes.map(n => <p className="engine-note" key={n}>{n}</p>)}{isReady && !job.decision && <p className="engine-note">当前由本地规则生成，尚未使用 AI 分析。</p>}
+          <div className="divider"/><div className="control-heading"><h2 id="studio-export" tabIndex={-1}>导出</h2></div><div className="export-modes"><button aria-pressed={mode === 'photo'} className={mode === 'photo' ? 'chosen' : ''} onClick={() => { setMode('photo'); setOverrides({}); setWhiteBalance(null); setCurveOverrides({}); }}><b>照片专属</b><small>含基础曝光纠正</small></button><button aria-pressed={mode === 'style'} className={mode === 'style' ? 'chosen' : ''} onClick={() => { setMode('style'); setOverrides({}); setWhiteBalance(null); setCurveOverrides({}); }}><b>通用风格</b><small>适用于其他照片</small></button></div><label className="field-label" htmlFor="preset-name">预设名称</label><input id="preset-name" type="text" maxLength={100} value={name} onChange={e => setName(e.target.value)}/><button className="primary export" disabled={!isReady || exporting || !name.trim()} onClick={exportPreset}>{exporting ? <LoaderCircle className="spin" size={17}/> : <ArrowDownToLine size={17}/>}导出 XMP 预设</button>{job&&<PngExport key={"png-"+job.id} job={job} state={body} disabled={!isReady||!!busy}/>}<p className="export-note">在 Camera Raw「预设 → 导入预设」中加载。<br/>模板：ACR {job.template.version} / PV {job.template.process_version}</p>{notes.map(n => <p className="engine-note" key={n}>{n}</p>)}{isReady && !job.decision && <p className="engine-note">当前由本地规则生成，尚未使用 AI 分析。</p>}
         </fieldset></aside>
       </div>}
-      <footer><span>AI RAW STUDIO <b>0.9.0</b></span><span>让技术服务于你的摄影直觉</span></footer>
+      <footer><span>AI RAW Studio <b>0.9.5</b></span></footer>
     </main>
-    {(importOpen || dragging) && <div className="modal-backdrop"><section className="modal import-modal"><button className="close icon-button" aria-label="关闭导入" onClick={() => { setImportOpen(false); setDragging(false); }}><X size={20}/></button><ImagePlus size={30} className="accent"/><h2>导入你的原片</h2><p className="muted">原片在本地解码，保留拍摄时的白平衡。</p><label className="file-picker"><FolderOpen size={22}/><b>{raw?.name || '选择或拖入 NEF 文件'}</b><small>最大 150 MB</small><input aria-label="NEF 文件" type="file" accept=".nef,.NEF" onChange={e => setRaw(e.target.files?.[0] || null)}/></label><label className="field-label">Camera Raw XMP 模板（可选）</label><input aria-label="XMP 模板" type="file" accept=".xmp" onChange={e => setXmp(e.target.files?.[0] || null)}/><p className="tiny muted">未选择模板时使用样片确定的 ACR 17.3 / PV 15.4。仅提取版本信息，不套用已有调色。</p><button className="primary" disabled={!raw || uploading} onClick={importPhoto}>{uploading ? <LoaderCircle className="spin" size={17}/> : <ImagePlus size={17}/>} {uploading ? '正在导入…' : '导入并分析原片'}</button></section></div>}
+    {(importOpen || dragging) && <StudioDialog title="导入你的原片" onDismiss={closeImport}><section className="modal import-modal"><button className="close icon-button" aria-label="关闭导入" onClick={closeImport}><X size={20}/></button><ImagePlus size={30} className="accent"/><h2>导入你的原片</h2><p className="muted">原片在本地解码，保留拍摄时的白平衡。</p><label className="file-picker"><FolderOpen size={22}/><b>{raw?.name || '选择或拖入 NEF 文件'}</b><small>最大 150 MB</small><input aria-label="NEF 文件" type="file" accept=".nef,.NEF" onChange={e => setRaw(e.target.files?.[0] || null)}/></label><label className="field-label">Camera Raw XMP 模板（可选）</label><input aria-label="XMP 模板" type="file" accept=".xmp" onChange={e => setXmp(e.target.files?.[0] || null)}/><p className="tiny muted">未选择模板时使用样片确定的 ACR 17.3 / PV 15.4。仅提取版本信息，不套用已有调色。</p>{error && <p className="form-error" role="alert">{error}</p>}<button className="primary" disabled={!raw || uploading} onClick={importPhoto}>{uploading ? <LoaderCircle className="spin" size={17}/> : <ImagePlus size={17}/>} {uploading ? '正在导入…' : '导入并分析原片'}</button></section></StudioDialog>}
     {showSettings && <SettingsDialog initial={settings} onClose={() => setShowSettings(false)} onSaved={setSettings} onError={setError}/>}
   </div>;
 }
@@ -196,6 +247,6 @@ function SettingsDialog({ initial, onClose, onSaved, onError }: any) {
     try { const data = await json('/settings', { ...post({ base_url: url, model, api_key: clear ? null : key || null, remember_key: remember, clear_key: clear }), method: 'PUT' }); onSaved(data); setKey(''); onClose(); }
     catch (e: any) { setMessage(e.message); onError(e.message); } finally { setSaving(false); }
   }
-  return <div className="modal-backdrop"><section className="modal"><button className="close icon-button" aria-label="关闭设置" onClick={onClose}><X size={20}/></button><Settings2 className="accent" size={28}/><h2>连接视觉模型</h2><p className="muted">DeepSeek V4.1 Flash · 图像理解与风格决策</p><label className="field-label" htmlFor="base-url">API 服务地址</label><input id="base-url" type="url" value={url} onChange={e => setUrl(e.target.value)}/><label className="field-label" htmlFor="model">模型名称</label><input id="model" value={model} onChange={e => setModel(e.target.value)}/><label className="field-label" htmlFor="api-key">API Key {initial?.has_key && <span className="accent">· 已配置</span>}</label><input id="api-key" type="password" value={key} autoComplete="off" placeholder={initial?.has_key ? '留空以保留现有 Key' : '输入 DeepSeek API Key'} onChange={e => setKey(e.target.value)}/><label className="checkbox"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/>在 Windows 凭据管理器中记住新 Key</label><p className="tiny muted">默认仅在后端内存中保留新 Key。AI 分析会将最长边 1280 像素的预览图与技术指标发送至上方服务。</p>{message && <p className="form-error">{message}</p>}<div className="modal-actions">{initial?.has_key && <button className="text-button" disabled={saving} onClick={() => save(true)}>清除已保存 Key</button>}<button className="primary" disabled={saving} onClick={() => save()}>{saving ? '正在保存…' : '保存设置'}</button></div></section></div>;
+  return <StudioDialog title="连接视觉模型" onDismiss={onClose}><section className="modal"><button className="close icon-button" aria-label="关闭设置" onClick={onClose}><X size={20}/></button><Settings2 className="accent" size={28}/><h2>连接视觉模型</h2><p className="muted">DeepSeek V4.1 Flash · 图像理解与风格决策</p><label className="field-label" htmlFor="base-url">API 服务地址</label><input id="base-url" type="url" value={url} onChange={e => setUrl(e.target.value)}/><label className="field-label" htmlFor="model">模型名称</label><input id="model" value={model} onChange={e => setModel(e.target.value)}/><label className="field-label" htmlFor="api-key">API Key {initial?.has_key && <span className="accent">· 已配置</span>}</label><input id="api-key" type="password" value={key} autoComplete="off" placeholder={initial?.has_key ? '留空以保留现有 Key' : '输入 DeepSeek API Key'} onChange={e => setKey(e.target.value)}/><label className="checkbox"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/>在 Windows 凭据管理器中记住新 Key</label><p className="tiny muted">默认仅在后端内存中保留新 Key。AI 分析会将最长边 1280 像素的预览图与技术指标发送至上方服务。</p>{message && <p className="form-error">{message}</p>}<div className="modal-actions">{initial?.has_key && <button className="text-button" disabled={saving} onClick={() => save(true)}>清除已保存 Key</button>}<button className="primary" disabled={saving} onClick={() => save()}>{saving ? '正在保存…' : '保存设置'}</button></div></section></StudioDialog>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

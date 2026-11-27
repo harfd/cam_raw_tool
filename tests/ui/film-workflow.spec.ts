@@ -15,9 +15,13 @@ test('胶片模块独立提交、参数过期提示、取消和成片保存',asy
   else if(url.endsWith('/download'))await route.fulfill({body:Buffer.from('test image export'),contentType:'image/tiff'});
   else{if(task.status==='running'&&!hold)task={...task,status:'complete',elapsed_seconds:2,result:{filename:task.options.format==='tiff'?'film-test.tif':'preview.jpg',width:960,height:640,bit_depth:task.options.format==='tiff'?16:8}};await route.fulfill({json:task});}
  });
- await page.goto('/');await page.getByRole('button',{name:'导入 NEF 照片'}).click();await page.getByLabel('NEF 文件').setInputFiles(path.resolve('DSC_0002.NEF'));await page.getByRole('button',{name:'导入并分析原片'}).click();
+ await page.goto('/');await page.getByRole('button',{name:'导入 NEF 照片'}).click();await page.getByLabel('NEF 文件').setInputFiles(path.resolve('DSC_0002.NEF'));await page.getByRole('button',{name:'导入并分析原片'}).click();await expect(page.getByRole('button',{name:'关闭导入'})).toHaveCount(0,{timeout:40000});
+ await expect(page.getByRole('region',{name:'胶片模拟'})).toHaveCount(0);
+ await page.getByRole('button',{name:'胶片模拟'}).click();
+ await expect(page.getByRole('button',{name:'胶片模拟'})).toHaveAttribute('aria-current','page');
  const panel=page.getByRole('region',{name:'胶片模拟'});
  await expect(panel.getByRole('button',{name:'生成胶片预览'})).toBeEnabled({timeout:40000});
+ await panel.getByLabel('自动更新胶片预览').uncheck();
  await panel.getByRole('button',{name:'生成胶片预览'}).click();
  await expect(panel.getByAltText('胶片模拟结果')).toBeVisible();
  await panel.getByLabel('胶片型号').selectOption('kodak_gold_200');

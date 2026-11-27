@@ -1,0 +1,56 @@
+.compare{touch-action:none;user-select:none;cursor:ew-resize}
+.compare img{-webkit-user-drag:none;user-select:none}
+.split-handle{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:31px;height:31px;border-radius:50%;background:#d2ddd4;color:#1c2e22;border:3px solid #a9b7ad;display:grid;place-items:center;cursor:ew-resize;pointer-events:auto;box-shadow:0 2px 8px #0006}
+.split-handle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.split-value{position:absolute;top:calc(50% + 23px);left:50%;transform:translateX(-50%);padding:2px 7px;border-radius:4px;background:#19231dd9;color:#dae3dc;font-size:10px;line-height:16px;white-space:nowrap;opacity:0;transition:opacity .15s;pointer-events:none}
+.compare:hover .split-value,.compare:focus-within .split-value{opacity:1}
+
+.compare-expand {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 8px;
+  border: 1px solid #ffffff45;
+  border-radius: 6px;
+  background: #141617df;
+  color: #faf8f5;
+}
+
+.compare-dialog {
+  width: calc(100vw - 32px);
+  height: calc(100dvh - 32px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--studio-border, #555453);
+  border-radius: 10px;
+  background: #151617;
+  color: var(--studio-text, #eeeae4);
+}
+
+.compare-dialog[open] { display: flex; flex-direction: column; }
+.compare-dialog::backdrop { background: #090a0bf2; }
+.compare-dialog-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--studio-border, #424242);
+  background: var(--studio-surface, #272a2b);
+}
+
+.compare-dialog-bar strong { font-size: 14px; font-weight: 600; }
+.compare-close { margin-left: auto; padding: 8px; }
+.compare-positions { display: flex; flex-wrap: wrap; gap: 2px; }
+.compare-positions button { padding: 6px 10px; border-radius: 4px; }
+.compare-positions [aria-pressed=true] { background: #48392d; color: #f4c597; }
+.compare-dialog-stage { flex: 1; min-height: 0; overflow: hidden; }
+.compare-dialog-stage .compare,
+.compare-dialog-stage .before-layer { background: #121314; }
+
+@media (max-width: 520px) {
+  .compare-dialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+  .compare-dialog-bar { gap: 6px; padding: 8px; }
+  .compare-positions button { padding-inline: 6px; }
+}

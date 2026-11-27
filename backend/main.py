@@ -103,7 +103,7 @@ def analysis_task(job_id, intent, conf, key,auto_correct=False):
 
 @app.get('/api/health')
 def health():
-    return {'status': 'ok', 'version': '0.9.0'}
+    return {'status': 'ok', 'version': '0.9.5'}
 
 def upgrade_preview(job):
     if job['metrics'].get('preview_version', 1) < 2:
@@ -535,7 +535,7 @@ def render_validation(job_id: str, body: RenderRequest, refresh: bool=False):
         for path in roots:
             record=json.loads(path.read_text('utf-8'))
             task=photoshop.state(path.parent)
-            if record['signature']==signature and task and (task['status']=='running' or (not refresh and task['status']=='complete' and task.get('bridge_version')==1 and (path.parent/'report.json').is_file())):
+            if record['signature']==signature and task and task.get('output','preview')=='preview' and (task['status']=='running' or (not refresh and task['status']=='complete' and task.get('bridge_version')==1 and (path.parent/'report.json').is_file())):
                 return validation_record(path.parent)
         if photoshop.busy():raise HTTPException(409,'Photoshop 正在生成另一份预览，请等待完成后重试。')
         conf=photoshop.catalog()
@@ -572,9 +572,11 @@ def validation_detail(job_id: str,snapshot_id: str):
 
 @app.get('/api/jobs/{job_id}/validation/{snapshot_id}/{kind}')
 def validation_file(job_id: str,snapshot_id: str,kind: str):
-    names={'package':'package.zip','reference':'reference.png','acr':'acr.png','difference':'difference.png','report':'report.json'}
+    names={'package':'package.zip','reference':'reference.png','acr':'acr.png','difference':'difference.png','report':'report.json','png':'output.png'}
     with lock:
         root=validation_root(job_id,snapshot_id)
+        if kind=='png' and ((photoshop.state(root) or {}).get('status')!='complete' or (photoshop.state(root) or {}).get('output')!='png'):
+            raise HTTPException(404,'PNG 成片尚未完成。')
         if kind not in names or not (root/names[kind]).is_file():raise HTTPException(404,'对照文件尚未生成。')
         return FileResponse(root/names[kind],filename=names[kind])
 
@@ -595,7 +597,32 @@ async def compare_validation(job_id: str,snapshot_id: str,image: UploadFile=File
 def latest_validation(job_id: str):
     with lock:
         require_job(job_id)
-        roots=list((JOBS_DIR/job_id/'validation').glob('*/snapshot.json'))
+        roots=[p for p in (JOBS_DIR/job_id/'validation').glob('*/snapshot.json') if json.loads(p.read_text('utf-8')).get('output')!='png']
         if not roots:return None
         root=max(roots,key=lambda p:p.stat().st_mtime).parent
         return validation_record(root)
+
+
+@app.post('/api/jobs/{job_id}/png',status_code=202)
+def render_png(job_id: str,body: RenderRequest):
+    with lock:
+        job=editable_job(job_id)
+        recipe=compute(job,body)
+        if photoshop.busy():raise HTTPException(409,'Photoshop 正在处理另一份任务，请稍候重试。')
+        conf=photoshop.catalog()
+        if not conf['available']:raise HTTPException(400,conf['message'])
+        record=acr_validation.create(job,body,recipe,JOBS_DIR/job_id,package=False)
+        record['output']='png'
+        root=JOBS_DIR/job_id/'validation'/record['id']
+        photoshop._write(root/'snapshot.json',record)
+        try:record['photoshop']=photoshop.start(job_id,record,output='png')
+        except (ValueError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from None
+        return record
+
+
+@app.get('/api/jobs/{job_id}/png')
+def latest_png(job_id: str):
+    with lock:
+        require_job(job_id)
+        roots=[p for p in (JOBS_DIR/job_id/'validation').glob('*/snapshot.json') if json.loads(p.read_text('utf-8')).get('output')=='png']
+        return validation_record(max(roots,key=lambda p:p.stat().st_mtime).parent) if roots else None
