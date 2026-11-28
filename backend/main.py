@@ -12,7 +12,7 @@ from uuid import uuid4
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
-from . import ai_engine, settings, segmentation, quality, film, acr_validation, photoshop
+from . import ai_engine, settings, segmentation, quality, film, acr_validation, photoshop, storage
 from .models import AnalysisRequest, ExportRequest, RenderRequest, SettingsInput, RegionCreate, RegionUpdate, BrushStroke, RefinementRequest, QualityRequest
 from .refinement import merge_refinement, undo_refinement, context_images
 from .parameter_engine import STYLES, RANGES, build_recipe
@@ -23,7 +23,11 @@ from .xmp import build_xmp, template_info
 
 app = FastAPI(title='AI RAW Studio', docs_url=None, redoc_url=None, openapi_url=None)
 TOKEN = os.getenv('RAW_STUDIO_TOKEN', '')
+# CPU-heavy local work (RAW decoding, measured correction search) stays serial.
 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='raw-worker')
+# AI requests mostly wait on the network (up to 2 x 120 s with one repair), so they
+# must not hold up decoding of newly imported photos. Per-job exclusion is the job status.
+ai_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='ai-worker')
 lock = threading.RLock()
 MAX_UPLOAD = 150 * 1024 * 1024
 DEFAULT_TEMPLATE = {'version': '17.3', 'process_version': '15.4', 'kind': 'sidecar'}
@@ -228,7 +232,7 @@ def analyze_job(job_id: str, body: AnalysisRequest):
             raise HTTPException(400, '请先在设置中填写 API Key。')
         job.update(status='analyzing', error=None)
         save_job(job)
-        executor.submit(analysis_task, job_id, body.intent, settings.config(), key,body.auto_correct)
+        ai_executor.submit(analysis_task, job_id, body.intent, settings.config(), key,body.auto_correct)
     return job
 
 @app.get('/api/jobs/{job_id}/original')
@@ -342,7 +346,7 @@ def refine_job(job_id:str,body:RefinementRequest):
         operation=uuid4().hex
         job.update(status='refining',active_refinement_id=operation,error=None)
         save_job(job)
-        executor.submit(refinement_task,job_id,body,settings.config(),key,operation,prior_status)
+        ai_executor.submit(refinement_task,job_id,body,settings.config(),key,operation,prior_status)
     return job
 
 @app.post('/api/jobs/{job_id}/refine/undo')
@@ -487,19 +491,34 @@ def delete_region(job_id: str, region_id: str):
 
 @app.delete('/api/jobs/{job_id}')
 def delete_job(job_id: str):
-    from .store import connect
     with lock:
         job = require_job(job_id)
-        if job['status'] in ('queued', 'decoding', 'analyzing','refining','correcting') or film.busy(job_id) or photoshop.busy(job_id):
+        if storage.busy(job):
             raise HTTPException(409, '请等待任务结束再删除。')
-        directory = JOBS_DIR / job_id
-        import shutil
-        if not directory.resolve().is_relative_to(JOBS_DIR.resolve()) or directory.resolve() == JOBS_DIR.resolve():
-            raise HTTPException(400, '缓存位置无效，无法删除。')
-        shutil.rmtree(directory)
-        with connect() as db:
-            db.execute('DELETE FROM jobs WHERE id=?', (job_id,))
+        try:
+            storage.remove_job(job_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except OSError:
+            raise HTTPException(409, '部分文件正被占用，未能删除。请关闭打开这些文件的程序后重试。') from None
     return {'deleted': True}
+
+
+@app.get('/api/storage')
+def storage_report():
+    return storage.report()
+
+
+@app.post('/api/storage/cache/clear')
+def clear_storage_cache():
+    with lock:
+        return storage.clear_caches()
+
+
+@app.post('/api/storage/cleanup')
+def cleanup_storage(body: storage.CleanupRequest):
+    with lock:
+        return storage.cleanup(body)
 
 
 @app.post('/api/jobs/{job_id}/detail')

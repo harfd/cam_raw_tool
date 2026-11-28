@@ -58,6 +58,8 @@
 .sidebar-bottom { padding: 18px 3px 13px; }
 .local-dot { background: #a0be9c; }
 .settings-button { border-color: #3a3c3d; padding: 14px 3px 5px; }
+.storage-button { width: 100%; justify-content: flex-start; padding: 2px 3px 12px; font-size: 12px; color: var(--studio-muted); }
+.storage-button:hover, .settings-button:hover { color: var(--studio-text); }
 .connection.connected { background: #a0be9c; }
 main { width: calc(100% - var(--rail)); margin-left: var(--rail); padding: 0 var(--gutter) 16px; }
 .studio-bar {
@@ -182,6 +184,30 @@ footer b { color: #b5b4ae; }
 input::file-selector-button { background: #393b3c; color: var(--studio-text); }
 .app :where(button, summary, select, input, textarea):focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
 
+.storage-modal { width: 580px; }
+.storage-loading { display: flex; align-items: center; gap: 8px; }
+.storage-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 18px 0 8px; }
+.storage-summary div { background: var(--studio-raised); border: 1px solid #464849; border-radius: 6px; padding: 9px 10px; min-width: 0; }
+.storage-summary dt { color: var(--studio-muted); font-size: 11px; }
+.storage-summary dd { margin: 4px 0 0; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.storage-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 0 10px; }
+.storage-action { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid var(--studio-border); }
+.storage-action b { display: block; font-weight: 600; font-size: 13px; }
+.storage-action small { display: block; color: var(--studio-muted); font-size: 11px; line-height: 1.6; margin-top: 3px; }
+.storage-action > button, .storage-age { flex: none; }
+.storage-age { display: flex; gap: 6px; }
+.storage-age select { color: var(--studio-text); background: #1d1f20; border: 1px solid #4b4d4e; border-radius: 5px; padding: 0 6px; font-size: 11px; }
+.danger { padding: 7px 11px; border: 1px solid #8a4a3f; border-radius: 5px; background: #5b3029; color: #ffe0d6; font-size: 11px; white-space: nowrap; }
+.danger:hover:not(:disabled) { background: #6c372f; }
+.storage-heading { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; font-weight: 600; margin: 14px 0 6px; padding-top: 13px; border-top: 1px solid var(--studio-border); }
+.storage-heading span { color: var(--studio-muted); font-size: 11px; font-weight: 400; }
+.storage-list { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; scrollbar-width: thin; }
+.storage-list li { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 5px 2px; border-bottom: 1px solid #353738; }
+.storage-name { flex: 1; min-width: 0; }
+.storage-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 12px; }
+.storage-name small { color: var(--studio-muted); font-size: 11px; }
+.storage-message { color: #d5e1d1; font-size: 12px; line-height: 1.7; margin-top: 12px; }
+
 @media (min-width: 1800px) { :root { --rail: 224px; } }
 @media (max-width: 1150px) { :root { --rail: 170px; --gutter: 15px; } .sidebar { padding-inline: 11px; } }
 @media (max-width: 820px) {
@@ -196,16 +222,17 @@ input::file-selector-button { background: #393b3c; color: var(--studio-text); }
   .app { display: block; }
   .sidebar {
     position: static; width: 100%; padding: 10px 12px; display: grid;
-    grid-template-columns: minmax(0,1fr) auto auto; gap: 9px; align-items: center;
+    grid-template-columns: minmax(0,1fr) auto auto auto; gap: 9px; align-items: center;
     border: 0; border-bottom: 1px solid var(--studio-border);
   }
   .brand { padding: 0; justify-content: flex-start; font-size: 17px; gap: 7px; }
   .brand > div { display: block; }
-  .brand small, .sidebar-bottom, .library-heading, .settings-button > span { display: none; }
+  .brand small, .sidebar-bottom, .library-heading, .settings-button > span, .storage-button > span { display: none; }
   .brand img { width: 27px; height: 27px; }
   .import-button, .settings-button { margin: 0; min-height: 32px; }
   .import-button { font-size: 12px; gap: 5px; padding: 5px 9px; }
-  .settings-button { grid-column: 3; grid-row: 1; border: 0; width: auto; padding: 7px; }
+  .storage-button { grid-column: 3; grid-row: 1; width: auto; min-height: 32px; padding: 7px; }
+  .settings-button { grid-column: 4; grid-row: 1; border: 0; width: auto; padding: 7px; }
   .sidebar-nav { grid-column: 1/-1; margin: 0; flex-direction: row; }
   .sidebar-nav button { flex: 1; justify-content: center; min-height: 32px; padding: 5px 9px; }
   .job-list { grid-column: 1/-1; display: flex; overflow-x: auto; max-width: 100%; gap: 5px; margin: 0; }
@@ -231,4 +258,7 @@ input::file-selector-button { background: #393b3c; color: var(--studio-text); }
   .photo-meta { gap: 6px 10px; }
   .technical { flex-wrap: wrap; }
   .studio-dialog .modal { max-width: calc(100vw - 20px); padding: 22px; }
+  .storage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .storage-action { flex-direction: column; align-items: stretch; }
+  .storage-age > button { flex: 1; }
 }

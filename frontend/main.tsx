@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowDownToLine, ArrowLeftRight, Check, ImagePlus, LoaderCircle, Settings2, Sparkles, Trash2, X, Images, SlidersHorizontal, FolderOpen, Film, Camera } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeftRight, Check, ImagePlus, LoaderCircle, Settings2, Sparkles, Trash2, X, Images, SlidersHorizontal, FolderOpen, Film, Camera, HardDrive } from 'lucide-react';
 import { download, json, post, request } from './api';
 import './style.css';
 import { LocalEditor, type Region } from './LocalEditor';
@@ -14,6 +14,7 @@ import { FilmWorkspace } from './FilmWorkspace';
 import { CompareView } from './CompareView';
 import appIcon from '../src-tauri/icons/source.svg';
 import { StudioDialog } from './StudioDialog';
+import { StorageDialog } from './StorageDialog';
 import './studio.css';
 
 type Style = 'natural' | 'cinematic' | 'film';
@@ -28,7 +29,8 @@ const statusNames: Record<string, string> = { queued: '等待解码', decoding: 
 function App() {
   const [jobs, setJobs] = useState<Job[]>([]), [job, setJob] = useState<Job | null>(null);
   const [view, setView] = useState<'develop' | 'film'>('develop');
-  const [settings, setSettings] = useState<any>(null), [showSettings, setShowSettings] = useState(false);
+  const [settings, setSettings] = useState<any>(null), [showSettings, setShowSettings] = useState(false), [showStorage, setShowStorage] = useState(false);
+  const dialogOpen = showSettings || showStorage;
   const [style, setStyle] = useState<Style>('natural'), [strength, setStrength] = useState(.7), [mode, setMode] = useState('photo');
   const [params, setParams] = useState<Record<string, number>>({}), [overrides, setOverrides] = useState<Record<string, number>>({});
   const [whiteBalance,setWhiteBalance]=useState<WhiteBalance|null>(null),[whiteBalanceResult,setWhiteBalanceResult]=useState<any>(null);
@@ -138,6 +140,13 @@ function App() {
     try { await json(`/jobs/${target.id}`, { method: 'DELETE' }); const list = await loadJobs(); if (job?.id === target.id) { if (list[0]) select(list[0]); else { setJob(null); selectedRef.current = null; } } }
     catch (e: any) { setError(e.message); }
   }
+  async function syncLibrary() {
+    const list = await loadJobs();
+    const current = selectedRef.current;
+    if (!current || list.some(item => item.id === current)) return;
+    // The selected photo was deleted from storage management; switch like a sidebar delete.
+    if (list[0]) select(list[0]); else { setJob(null); selectedRef.current = null; }
+  }
   function jumpTo(id: string) {
     const target = document.getElementById(id);
     if (!target) return;
@@ -156,11 +165,11 @@ function App() {
   return <div className="app" onDragOver={e => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    if (!showSettings) setDragging(true);
+    if (!dialogOpen) setDragging(true);
   }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={e => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault(); setDragging(false);
-    if (showSettings) return;
+    if (dialogOpen) return;
     const files = [...e.dataTransfer.files];
     setRaw(files.find(f => /\.nef$/i.test(f.name)) || null);
     setXmp(files.find(f => /\.xmp$/i.test(f.name)) || null);
@@ -179,6 +188,7 @@ function App() {
         <button className="icon-button delete" aria-label={'删除 ' + item.filename} disabled={['queued', 'decoding', 'analyzing','refining','correcting'].includes(item.status)} onClick={() => removeJob(item)}><Trash2 size={13}/></button>
       </div>)}{!jobs.length && <div className="empty-history">尚未导入照片</div>}</div>
       <div className="sidebar-bottom"><span className="local-dot"/> NEF 原片保存在本机</div>
+      <button className="storage-button" aria-label="存储管理" title="存储管理" onClick={() => setShowStorage(true)}><HardDrive size={17}/><span>存储管理</span></button>
       <button className="settings-button" aria-label="模型与 API 设置" title="模型与 API 设置" onClick={() => setShowSettings(true)}><Settings2 size={17}/><span>模型与 API 设置</span><span className={'connection ' + (settings?.has_key ? 'connected' : '')}/></button>
     </aside>
     <main>
@@ -218,7 +228,7 @@ function App() {
           {isReady && <AcrValidation key={"acr-"+job.id} job={job} state={body} disabled={!!busy} preview={processed||original}/>}
           {isReady && mode==='photo' && <LocalEditor key={"local-"+job.id} job={job} original={original} processed={processed} disabled={!!busy} onError={setError} onChange={(next:Job)=>{if(selectedRef.current===next.id){setJob(next);setJobs(list=>list.map(item=>item.id===next.id?next:item));}}}/>}
           {isReady && <details className="parameter-mapping"><summary>查看 AI 决策到 XMP 参数的映射</summary><table><thead><tr><th>参数</th><th>实际值</th><th>来源与依据</th></tr></thead><tbody>{[...new Map(mapping.map(item=>[item.parameter,item])).values()].map((item:any)=><tr key={item.parameter}><td>{item.parameter}</td><td>{JSON.stringify(item.value)}</td><td>{item.source}<small>{item.reason}</small></td></tr>)}</tbody></table></details>}
-          {job.warnings && <details className="limitations"><summary>处理说明与预览限制</summary>{job.warnings.map(w => <p key={w}>{w}</p>)}<p>近似预览模拟基础明暗、HSL、校准、四通道点曲线、参数曲线、分离色调和颗粒；不复刻 Adobe 配置文件、校准渲染、质感算法或降噪。</p><p>NEF 副本及历史保存在本机，可通过工作区的删除按钮清除。</p></details>}
+          {job.warnings && <details className="limitations"><summary>处理说明与预览限制</summary>{job.warnings.map(w => <p key={w}>{w}</p>)}<p>近似预览模拟基础明暗、HSL、校准、四通道点曲线、参数曲线、分离色调和颗粒；不复刻 Adobe 配置文件、校准渲染、质感算法或降噪。</p><p>NEF 副本及历史保存在本机，可在侧栏“存储管理”查看占用并清理。</p></details>}
         </section>
         <aside className="inspector"><fieldset className="inspector-controls" disabled={!isReady||!!busy}><div className="panel-heading"><h2><SlidersHorizontal size={16}/>后期方案</h2></div>
           <label className="checkbox"><input type="checkbox" checked={useAI} onChange={e=>{setUseAI(e.target.checked);setOverrides({}); setWhiteBalance(null); setCurveOverrides({});}}/>使用 AI 全局计划</label><label className="checkbox"><input type="checkbox" checked={includeLocal} disabled={mode!=='photo'} onChange={e=>setIncludeLocal(e.target.checked)}/>应用局部调整（照片专属）</label>
@@ -233,6 +243,7 @@ function App() {
     </main>
     {(importOpen || dragging) && <StudioDialog title="导入你的原片" onDismiss={closeImport}><section className="modal import-modal"><button className="close icon-button" aria-label="关闭导入" onClick={closeImport}><X size={20}/></button><ImagePlus size={30} className="accent"/><h2>导入你的原片</h2><p className="muted">原片在本地解码，保留拍摄时的白平衡。</p><label className="file-picker"><FolderOpen size={22}/><b>{raw?.name || '选择或拖入 NEF 文件'}</b><small>最大 150 MB</small><input aria-label="NEF 文件" type="file" accept=".nef,.NEF" onChange={e => setRaw(e.target.files?.[0] || null)}/></label><label className="field-label">Camera Raw XMP 模板（可选）</label><input aria-label="XMP 模板" type="file" accept=".xmp" onChange={e => setXmp(e.target.files?.[0] || null)}/><p className="tiny muted">未选择模板时使用样片确定的 ACR 17.3 / PV 15.4。仅提取版本信息，不套用已有调色。</p>{error && <p className="form-error" role="alert">{error}</p>}<button className="primary" disabled={!raw || uploading} onClick={importPhoto}>{uploading ? <LoaderCircle className="spin" size={17}/> : <ImagePlus size={17}/>} {uploading ? '正在导入…' : '导入并分析原片'}</button></section></StudioDialog>}
     {showSettings && <SettingsDialog initial={settings} onClose={() => setShowSettings(false)} onSaved={setSettings} onError={setError}/>}
+    {showStorage && <StorageDialog onClose={() => setShowStorage(false)} onChanged={syncLibrary}/>}
   </div>;
 }
 function Histogram({ data }: { data: number[][] }) {
